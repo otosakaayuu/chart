@@ -31,7 +31,8 @@ input[type=color]{width:30px;height:26px;padding:1px;flex:none}
 .bybit{background:#f7a600}.hl{background:#50e3c2}.lighter{background:#c9b6ff}
 nav{padding-top:56px}
 #tfs{display:flex;background:#151b22;border:1px solid #2b343f;border-radius:4px}#tfs button{padding:5px 7px}
-#status{position:absolute;left:8px;bottom:34px;z-index:5}
+#attr{position:absolute;left:8px;bottom:32px;z-index:5;font-size:9px;color:#5c6773;text-decoration:none}
+#top{flex-wrap:wrap}
 #edit{position:absolute;right:80px;top:48px;z-index:5;background:#10151b;border:1px solid #2b343f;border-radius:6px;padding:8px;display:grid;gap:6px}
 #edit[hidden]{display:none}#edit label{display:flex;justify-content:space-between;gap:8px;align-items:center}#edit input{width:110px;padding:4px}
 .x{position:relative;width:18px;height:18px;line-height:18px;overflow:hidden}.x img{position:absolute;inset:0;width:100%;height:100%;background:#fff}
@@ -45,15 +46,15 @@ nav{padding-top:56px}
 <nav></nav>
 <div id="main">
   <div id="wrap"><div id="chart"></div></div>
-  <div id="top"><button id="pair"></button><div id="tfs"></div></div>
-  <span id="status"></span><div id="edit" hidden></div>
+  <div id="top"><button id="pair"></button><div id="tfs"></div><span id="status"></span></div>
+  <a id="attr" href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts™ © TradingView, Inc.</a><div id="edit" hidden></div>
   <div id="picker" hidden><input id="q" placeholder="Cari pair, mis. BTC" autocomplete="off"><div id="list"></div></div>
 </div>
 <script>
 const $=s=>document.querySelector(s), wrap=$('#wrap'), nav=$('nav');
-if(!window.LightweightCharts) $('#status').textContent='Library chart gagal dimuat, cek internet';
+if(!window.LightweightCharts) $('#status').textContent='Chart library failed to load';
 const chart=LightweightCharts.createChart($('#chart'),{autoSize:true,
-  layout:{background:{color:'#0c1014'},textColor:'#8592a0',fontFamily:'IBM Plex Mono'},
+  layout:{attributionLogo:false,background:{color:'#0c1014'},textColor:'#8592a0',fontFamily:'IBM Plex Mono'},
   grid:{vertLines:{color:'#171e26'},horzLines:{color:'#171e26'}},
   timeScale:{timeVisible:true},crosshair:{mode:0},kineticScroll:{mouse:true,touch:true}});
 const candles=chart.addCandlestickSeries({upColor:'#ffffff',downColor:'#ef3b3b',borderVisible:false,wickUpColor:'#ffffff',wickDownColor:'#ef3b3b'});
@@ -92,7 +93,7 @@ const ADAPTERS={
   parse:(m,ws)=>{if(m.type==='ping')ws.send('{"type":"pong"}');return (m.candles||[]).map(lc)}}
 };
 let lastTick=0;
-setInterval(()=>{if(lastTick&&ws&&ws.readyState===1){const d=Math.round((Date.now()-lastTick)/1000);$('#status').textContent=(d<15?'● Live':'○ Sepi')+', data terakhir '+d+' dtk lalu'}},1000);
+setInterval(()=>{if(lastTick&&ws&&ws.readyState===1){const d=Math.round((Date.now()-lastTick)/1000);$('#status').textContent=(d<15?'● Live · ':'○ Idle · ')+d+'s ago'}},1000);
 let bars=[],ws,gen=0,timer,shapes=[],key,draft=null;
 const volBar=b=>({time:b.time,value:b.volume,color:b.close>=b.open?'#ffffff44':'#ef3b3b55'});
 const emaVal=(i,n,v)=>i?v[i-1]+(bars[i].close-v[i-1])*2/(n+1):bars[0].close;
@@ -135,7 +136,7 @@ function showList(){const q=$('#q').value.trim().toUpperCase();
   found=pairs.filter(p=>p.name.toUpperCase().includes(q)).sort((a,b)=>(q?a.name.length-b.name.length:rank(a)-rank(b))||a.name.localeCompare(b.name));
   $('#q').placeholder='Cari di '+pairs.length+' pair';$('#list').replaceChildren();shown=0;$('#list').scrollTop=0;more()}
 $('#list').onscroll=e=>{const l=e.target;if(l.scrollTop+l.clientHeight>l.scrollHeight-200)more()};
-for(const[n,f]of Object.entries(SOURCES))f().then(l=>{pairs.push(...l);showList()}).catch(()=>$('#status').textContent='Daftar '+n+' gagal dimuat');
+for(const[n,f]of Object.entries(SOURCES))f().then(l=>{pairs.push(...l);showList()}).catch(()=>$('#status').textContent=n+' list failed');
 $('#pair').onclick=()=>{const p=$('#picker');p.hidden=!p.hidden;if(!p.hidden){$('#q').value='';showList();$('#q').focus()}};
 $('#q').oninput=showList;
 async function load(){
@@ -147,20 +148,20 @@ async function load(){
   key='draw:'+x+':'+s;draft=null;sel=null;showEdit();
   try{shapes=JSON.parse(localStorage.getItem(key))||[]}catch{shapes=[]}
   shapes=shapes.filter(o=>o.type==='hray'||o.type==='brush'||o.pts.some(p=>p.p!==o.pts[0].p||p.t!==o.pts[0].t));
-  pending.clear();bars=[];candles.setData([]);vol.setData([]);drawEMA();$('#status').textContent='Memuat…';
+  pending.clear();bars=[];candles.setData([]);vol.setData([]);drawEMA();$('#status').textContent='Loading…';
   try{const h=await a.history(s,tf);if(my!==gen)return;if(!h.length)throw Error('data kosong');
     bars=h;const p=h.at(-1).close,d=p>100?2:p>1?4:p>.01?6:8;
     candles.applyOptions({priceFormat:{type:'price',precision:d,minMove:10**-d}});
     candles.setData(h);vol.setData(h.map(volBar));drawEMA();chart.priceScale('right').applyOptions({autoScale:true});chart.timeScale().scrollToRealTime();redraw();
     connect(my,a,s,tf);
-  }catch(e){if(my===gen)$('#status').textContent='Gagal: '+e.message}
+  }catch(e){if(my===gen)$('#status').textContent='Error: '+e.message}
 }
 function connect(my,a,s,tf){
   ws=new WebSocket(a.url(s,tf));
-  ws.onopen=()=>{$('#status').textContent='Tersambung, menunggu data…';if(a.sub)ws.send(JSON.stringify(a.sub(s,tf)));
+  ws.onopen=()=>{$('#status').textContent='Waiting for data…';if(a.sub)ws.send(JSON.stringify(a.sub(s,tf)));
     if(a.ping)timer=setInterval(()=>ws.send(JSON.stringify(a.ping)),20000)};
   ws.onmessage=ev=>{if(my!==gen)return;for(const b of a.parse(JSON.parse(ev.data),ws))pending.set(b.time,b);lastTick=Date.now();queue()};
-  ws.onclose=()=>{clearInterval(timer);if(my===gen){$('#status').textContent='Terputus, muat ulang…';setTimeout(()=>my===gen&&load(),3000)}};
+  ws.onclose=()=>{clearInterval(timer);if(my===gen){$('#status').textContent='Reconnecting…';setTimeout(()=>my===gen&&load(),3000)}};
 }
 
 /* ---------- koordinat: disimpan sebagai waktu + harga ---------- */
