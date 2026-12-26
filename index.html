@@ -59,9 +59,9 @@ const lc=k=>bar(k.t,k.o||0,k.h||0,k.l||0,k.c||0,k.v||0);
 const getJSON=async(u,o)=>{const r=await fetch(u,o);if(!r.ok)throw Error('HTTP '+r.status);return r.json()};
 const ADAPTERS={
  bybit:{
-  async history(s,tf){const j=await getJSON(`https://api.bybit.com/v5/market/kline?category=linear&symbol=${s}&interval=${BY[tf]}&limit=1000`);
+  async history(s,tf){const j=await getJSON(`https://api.bybit.com/v5/market/kline?category=${cur.cat}&symbol=${s}&interval=${BY[tf]}&limit=1000`);
    if(j.retCode)throw Error(j.retMsg);return j.result.list.reverse().map(k=>bar(+k[0],...k.slice(1,6)))},
-  url:()=>'wss://stream.bybit.com/v5/public/linear',
+  url:()=>'wss://stream.bybit.com/v5/public/'+cur.cat,
   sub:(s,tf)=>({op:'subscribe',args:[`kline.${BY[tf]}.${s}`]}),ping:{op:'ping'},
   parse:m=>m.topic?m.data.map(k=>bar(k.start,k.open,k.high,k.low,k.close,k.volume)):[]},
  hl:{
@@ -72,7 +72,7 @@ const ADAPTERS={
   parse:m=>m.channel==='candle'?[bar(m.data.t,m.data.o,m.data.h,m.data.l,m.data.c,m.data.v)]:[]},
  lighter:{
   async history(s,tf){const B='https://mainnet.zklighter.elliot.ai/api/v1/';
-   const m=(await getJSON(B+'orderBookDetails')).order_book_details.find(x=>x.symbol===s);if(!m)throw Error('pair tidak ada di Lighter');
+   const d=await getJSON(B+'orderBookDetails'),m=[...d.order_book_details,...(d.spot_order_book_details||[])].find(x=>x.symbol===s);if(!m)throw Error('pair tidak ada di Lighter');
    this.id=m.market_id;const now=Date.now();
    const j=await getJSON(`${B}candles?market_id=${this.id}&resolution=${tf}&start_timestamp=${now-SEC[tf]*500000}&end_timestamp=${now}&count_back=500`);
    return (j.c||[]).map(lc).sort((a,b)=>a.time-b.time)},
@@ -80,6 +80,8 @@ const ADAPTERS={
   sub(s,tf){return{type:'subscribe',channel:`candle/${this.id}/${tf}`}},ping:{type:'pong'},
   parse:(m,ws)=>{if(m.type==='ping')ws.send('{"type":"pong"}');return (m.candles||[]).map(lc)}}
 };
+let lastTick=0;
+setInterval(()=>{if(lastTick&&ws&&ws.readyState===1){const d=Math.round((Date.now()-lastTick)/1000);$('#status').textContent=(d<15?'● Live':'○ Sepi')+', data terakhir '+d+' dtk lalu'}},1000);
 let bars=[],ws,gen=0,timer,shapes=[],key,draft=null;
 const volBar=b=>({time:b.time,value:b.volume,color:b.close>=b.open?'#ffffff44':'#ef3b3b55'});
 const emaVal=(i,n,v)=>i?v[i-1]+(bars[i].close-v[i-1])*2/(n+1):bars[0].close;
@@ -91,28 +93,45 @@ function flush(){for(const b of pending.values()){const last=bars.at(-1);if(!las
   b.time===last.time?bars[bars.length-1]=b:bars.push(b);const i=bars.length-1;
   candles.update(b);vol.update(volBar(b));for(const[n,s,v]of emas){v[i]=emaVal(i,n,v);s.update({time:b.time,value:v[i]})}}
   pending.clear()}
-let cur={x:'bybit',sym:'BTCUSDT',name:'BTC',tf:'15m'},pairs=[];
+let cur={x:'bybit',cat:'linear',sym:'BTCUSDT',name:'BTC',tf:'15m'},pairs=[];
 try{Object.assign(cur,JSON.parse(localStorage.getItem('cur')))}catch{}
 const TAG={bybit:'BY',hl:'HL',lighter:'LT'},badge=x=>`<span class="x ${x}">${TAG[x]}</span>`;
+const HL=body=>getJSON('https://api.hyperliquid.xyz/info',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+const item=(x,cat,sym,name=sym)=>({x,cat,sym,name});
+async function bybit(cat){let out=[],c='';
+  do{const r=(await getJSON(`https://api.bybit.com/v5/market/instruments-info?category=${cat}&limit=1000&cursor=${c}`)).result;
+    out.push(...r.list.filter(i=>i.status==='Trading').map(i=>item('bybit',cat,i.symbol)));c=encodeURIComponent(decodeURIComponent(r.nextPageCursor||''))}while(c);
+  return out}
 const SOURCES={
- bybit:async()=>(await getJSON('https://api.bybit.com/v5/market/instruments-info?category=linear&limit=1000')).result.list.filter(i=>i.quoteCoin==='USDT'&&i.status==='Trading').map(i=>[i.baseCoin,i.symbol]),
- hl:async()=>(await getJSON('https://api.hyperliquid.xyz/info',{method:'POST',headers:{'Content-Type':'application/json'},body:'{"type":"meta"}'})).universe.filter(i=>!i.isDelisted).map(i=>[i.name,i.name]),
- lighter:async()=>(await getJSON('https://mainnet.zklighter.elliot.ai/api/v1/orderBookDetails')).order_book_details.filter(i=>i.status==='active').map(i=>[i.symbol,i.symbol])};
-const TOP=['BTC','ETH','SOL','HYPE'],rank=p=>(TOP.indexOf(p.name)+1)||99;
+ 'Bybit perp':()=>bybit('linear'),'Bybit inverse':()=>bybit('inverse'),'Bybit spot':()=>bybit('spot'),
+ 'Hyperliquid perp':async()=>(await HL({type:'meta'})).universe.filter(i=>!i.isDelisted).map(i=>item('hl','perp',i.name)),
+ 'Hyperliquid HIP-3':async()=>{const dex=(await HL({type:'perpDexs'})).filter(Boolean);
+   const all=await Promise.all(dex.map(d=>HL({type:'meta',dex:d.name})));
+   return all.flatMap(m=>m.universe.filter(i=>!i.isDelisted).map(i=>item('hl','perp',i.name)))},
+ 'Hyperliquid spot':async()=>{const m=await HL({type:'spotMeta'}),t=Object.fromEntries(m.tokens.map(k=>[k.index,k.name]));
+   return m.universe.map(u=>item('hl','spot',u.name,t[u.tokens[0]]+'/'+t[u.tokens[1]]))},
+ 'Lighter':async()=>{const d=await getJSON('https://mainnet.zklighter.elliot.ai/api/v1/orderBookDetails');
+   const f=(l,c)=>(l||[]).filter(i=>i.status==='active').map(i=>item('lighter',c,i.symbol));
+   return [...f(d.order_book_details,'perp'),...f(d.spot_order_book_details,'spot')]}};
+const TOP=['BTCUSDT','BTC','ETHUSDT','ETH'],rank=p=>(TOP.indexOf(p.name)+1)||99;
+let found=[],shown=0;
+function more(){$('#list').append(...found.slice(shown,shown+=100).map(p=>{
+  const b=document.createElement('button');b.innerHTML=badge(p.x);b.append(p.name+' · '+p.cat);
+  b.onclick=()=>{Object.assign(cur,p);$('#picker').hidden=true;load()};return b}))}
 function showList(){const q=$('#q').value.trim().toUpperCase();
-  $('#list').replaceChildren(...pairs.filter(p=>p.name.toUpperCase().includes(q)).sort((a,b)=>(q?a.name.length-b.name.length:rank(a)-rank(b))||a.name.localeCompare(b.name)).slice(0,60).map(p=>{
-    const b=document.createElement('button');b.innerHTML=badge(p.x);b.append(p.name);
-    b.onclick=()=>{Object.assign(cur,p);$('#picker').hidden=true;load()};return b}))}
-for(const[x,f]of Object.entries(SOURCES))f().then(l=>{pairs.push(...l.map(([name,sym])=>({x,name,sym})));showList()}).catch(()=>$('#status').textContent='Daftar pair '+TAG[x]+' gagal dimuat');
+  found=pairs.filter(p=>p.name.toUpperCase().includes(q)).sort((a,b)=>(q?a.name.length-b.name.length:rank(a)-rank(b))||a.name.localeCompare(b.name));
+  $('#q').placeholder='Cari di '+pairs.length+' pair';$('#list').replaceChildren();shown=0;$('#list').scrollTop=0;more()}
+$('#list').onscroll=e=>{const l=e.target;if(l.scrollTop+l.clientHeight>l.scrollHeight-200)more()};
+for(const[n,f]of Object.entries(SOURCES))f().then(l=>{pairs.push(...l);showList()}).catch(()=>$('#status').textContent='Daftar '+n+' gagal dimuat');
 $('#pair').onclick=()=>{const p=$('#picker');p.hidden=!p.hidden;if(!p.hidden){$('#q').value='';showList();$('#q').focus()}};
 $('#q').oninput=showList;
 async function load(){
   const my=++gen,{x,sym:s,tf,name}=cur,a=ADAPTERS[x];
   try{localStorage.setItem('cur',JSON.stringify(cur))}catch{}
-  $('#pair').innerHTML=badge(x)+' '+name+' '+tf;
+  $('#pair').innerHTML=badge(x)+' '+name+' '+cur.cat+' '+tf;lastTick=0;
   for(const b of nav.querySelectorAll('[data-tf]'))b.classList.toggle('on',b.dataset.tf===tf);
   clearInterval(timer);if(ws){ws.onclose=null;ws.close()}
-  key='draw:'+x+':'+s;draft=null;
+  key='draw:'+x+':'+s+(cur.cat==='spot'&&x==='bybit'?':spot':'');draft=null;
   try{shapes=JSON.parse(localStorage.getItem(key))||[]}catch{shapes=[]}
   pending.clear();bars=[];candles.setData([]);vol.setData([]);drawEMA();$('#status').textContent='Memuat…';
   try{const h=await a.history(s,tf);if(my!==gen)return;if(!h.length)throw Error('data kosong');
@@ -124,9 +143,9 @@ async function load(){
 }
 function connect(my,a,s,tf){
   ws=new WebSocket(a.url(s,tf));
-  ws.onopen=()=>{$('#status').textContent='● Live';if(a.sub)ws.send(JSON.stringify(a.sub(s,tf)));
+  ws.onopen=()=>{$('#status').textContent='Tersambung, menunggu data…';if(a.sub)ws.send(JSON.stringify(a.sub(s,tf)));
     if(a.ping)timer=setInterval(()=>ws.send(JSON.stringify(a.ping)),20000)};
-  ws.onmessage=ev=>{if(my!==gen)return;for(const b of a.parse(JSON.parse(ev.data),ws))pending.set(b.time,b);queue()};
+  ws.onmessage=ev=>{if(my!==gen)return;for(const b of a.parse(JSON.parse(ev.data),ws))pending.set(b.time,b);lastTick=Date.now();queue()};
   ws.onclose=()=>{clearInterval(timer);if(my===gen){$('#status').textContent='Terputus, muat ulang…';setTimeout(()=>my===gen&&load(),3000)}};
 }
 
