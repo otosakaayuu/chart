@@ -23,7 +23,7 @@ input[type=color]{width:30px;height:26px;padding:1px;flex:none}
 #top{position:absolute;left:8px;top:8px;z-index:5;display:flex;gap:10px;align-items:center}
 #pair{background:#151b22;border-color:#2b343f;padding:6px 10px;font-weight:600}
 #status{color:#8592a0;pointer-events:none}
-#picker{position:absolute;left:8px;top:44px;z-index:6;width:min(320px,90%);max-height:75%;display:flex;flex-direction:column;background:#10151b;border:1px solid #2b343f;border-radius:6px;padding:6px;gap:6px}
+#picker{position:absolute;left:8px;top:44px;z-index:6;width:min(420px,95%);max-height:75%;display:flex;flex-direction:column;background:#10151b;border:1px solid #2b343f;border-radius:6px;padding:6px;gap:6px}
 #picker[hidden]{display:none}
 #list{overflow-y:auto;display:flex;flex-direction:column}
 #list button{display:flex;gap:8px;align-items:center;text-align:left;padding:6px}
@@ -40,6 +40,10 @@ nav{padding-top:56px}
 .coin{position:relative;display:inline-block;width:18px;height:18px;border-radius:50%;overflow:hidden;background:#2b343f;color:#e6edf3;font-size:10px;line-height:18px;text-align:center;vertical-align:middle;flex:none}
 .coin img{position:absolute;inset:0;width:100%;height:100%;background:#151b22}
 .ex{color:#8592a0;font-weight:400;margin-left:auto;padding-left:6px}
+#body{display:flex;gap:6px;min-height:0;height:60vh}
+#exf{display:flex;flex-direction:column;gap:4px;border-right:1px solid #232b34;padding-right:6px}
+#exf button{padding:7px 8px;text-align:left}
+#list{flex:1;min-width:0}
 </style>
 </head>
 <body>
@@ -48,7 +52,7 @@ nav{padding-top:56px}
   <div id="wrap"><div id="chart"></div></div>
   <div id="top"><button id="pair"></button><div id="tfs"></div><span id="status"></span></div>
   <a id="attr" href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts™ © TradingView, Inc.</a><div id="edit" hidden></div>
-  <div id="picker" hidden><input id="q" placeholder="Cari pair, mis. BTC" autocomplete="off"><div id="list"></div></div>
+  <div id="picker" hidden><input id="q" placeholder="Cari pair, mis. BTC" autocomplete="off"><div id="body"><div id="exf"></div><div id="list"></div></div></div>
 </div>
 <script>
 const $=s=>document.querySelector(s), wrap=$('#wrap'), nav=$('nav');
@@ -128,13 +132,15 @@ const SOURCES={
    const f=(l,c)=>(l||[]).filter(i=>i.status==='active').map(i=>item('lighter',c,i.symbol));
    return f(d.order_book_details,'perp')}};
 const TOP=['BTCUSDT','BTC','ETHUSDT','ETH'],rank=p=>(TOP.indexOf(p.name)+1)||99;
-let found=[],shown=0;
+let found=[],shown=0,only='';
+for(const[x,n]of Object.entries(EX)){const b=document.createElement('button');b.textContent=n;
+  b.onclick=()=>{only=only===x?'':x;for(const c of $('#exf').children)c.classList.toggle('on',c===b&&only===x);showList()};$('#exf').append(b)}
 function more(){$('#list').append(...found.slice(shown,shown+=100).map(p=>{
   const b=document.createElement('button');b.innerHTML=coin(p.name);b.append(p.name);b.insertAdjacentHTML('beforeend',`<span class="ex">${EX[p.x]}</span>`);
   b.onclick=()=>{Object.assign(cur,p);$('#picker').hidden=true;load()};return b}))}
 function showList(){const q=$('#q').value.trim().toUpperCase();
-  found=pairs.filter(p=>p.name.toUpperCase().includes(q)).sort((a,b)=>(q?a.name.length-b.name.length:rank(a)-rank(b))||a.name.localeCompare(b.name));
-  $('#q').placeholder='Cari di '+pairs.length+' pair';$('#list').replaceChildren();shown=0;$('#list').scrollTop=0;more()}
+  found=pairs.filter(p=>(!only||p.x===only)&&p.name.toUpperCase().includes(q)).sort((a,b)=>(q?a.name.length-b.name.length:rank(a)-rank(b))||a.name.localeCompare(b.name));
+  $('#q').placeholder='Search '+pairs.filter(p=>!only||p.x===only).length+' pairs';$('#list').replaceChildren();shown=0;$('#list').scrollTop=0;more()}
 $('#list').onscroll=e=>{const l=e.target;if(l.scrollTop+l.clientHeight>l.scrollHeight-200)more()};
 for(const[n,f]of Object.entries(SOURCES))f().then(l=>{pairs.push(...l);showList()}).catch(()=>$('#status').textContent=n+' list failed');
 $('#pair').onclick=()=>{const p=$('#picker');p.hidden=!p.hidden;if(!p.hidden){$('#q').value='';showList();$('#q').focus()}};
@@ -207,7 +213,8 @@ function segDist(x,y,a,b){const dx=b[0]-a[0],dy=b[1]-a[1],k=Math.max(0,Math.min(
 function hit(s,x,y){
   const P=s.pts.map(xy),a=P[0],b=P[1]||a;
   if(s.type==='hray')return x>=a[0]-6&&Math.abs(y-a[1])<7;
-  if(['rect','range','fib','long','short'].includes(s.type)){const X=P.map(p=>p[0]),Y=P.map(p=>p[1]);
+  if(s.type==='fib')return x>=Math.min(a[0],b[0])-6&&x<=Math.max(a[0],b[0])+6&&[0,.236,.382,.5,.618,.786,1].some(r=>Math.abs(y-candles.priceToCoordinate(s.pts[1].p+(s.pts[0].p-s.pts[1].p)*r))<7);
+  if(['rect','range','long','short'].includes(s.type)){const X=P.map(p=>p[0]),Y=P.map(p=>p[1]);
     return x>=Math.min(...X)-6&&x<=Math.max(...X)+6&&y>=Math.min(...Y)-6&&y<=Math.max(...Y)+6}
   return P.some((p,i)=>i&&segDist(x,y,P[i-1],p)<7);
 }
@@ -226,10 +233,10 @@ wrap.addEventListener('pointerdown',e=>{
   if(q.x>chart.timeScale().width())return;
   if(tool!=='erase'&&tool!=='brush'&&!draft){
     const near=o=>handles(o).findIndex(h=>{const[x,y]=xy(h);return Math.hypot(q.x-x,q.y-y)<14});
-    const rev=[...shapes].reverse();
-    let o=sel&&shapes.includes(sel)&&(near(sel)>=0||hit(sel,q.x,q.y))?sel:rev.find(o=>near(o)>=0);
-    if(!o&&(tool==='cursor'||tool==='hray'))o=rev.find(o=>hit(o,q.x,q.y));
-    if(o||tool==='cursor'){sel=o||null;showEdit();redraw();if(!o)return;
+    const rev=[...shapes].reverse(),free=tool==='cursor';
+    let o=sel&&shapes.includes(sel)&&near(sel)>=0?sel:free?rev.find(v=>near(v)>=0)||rev.find(v=>hit(v,q.x,q.y)):null;
+    if(!o&&tool==='hray')o=rev.find(v=>v.type==='hray'&&hit(v,q.x,q.y));
+    if(o||free){sel=o||null;showEdit();redraw();if(!o)return;
       e.preventDefault();lock();drag={s:o,i:near(o),l:toLogical(q.t),p:q.p,orig:o.pts.map(v=>({...v}))};return}
     sel=null;showEdit()}
   if(tool==='erase'){for(let i=shapes.length-1;i>=0;i--)if(hit(shapes[i],q.x,q.y)){shapes.splice(i,1);save();break}return}
@@ -255,7 +262,7 @@ addEventListener('pointerup',()=>{
   const[a,b]=draft.pts,made=draft;
   const[ax,ay]=xy(a),[bx,by]=xy(b),small=made.type!=='brush'&&Math.hypot(bx-ax,by-ay)<8;
   if(small){const o=[...shapes].reverse().find(o=>hit(o,ax,ay));
-    if(o||!isPos(made)){sel=o||null;draft=null;showEdit();redraw();return}}
+    if(!isPos(made)||(o&&isPos(o))){sel=o||null;draft=null;showEdit();redraw();return}}
   if(isPos(made)){
     const L=toLogical(a.t),tiny=Math.abs(xy(a)[1]-xy(b)[1])<8,d=(tiny?a.p*.01:Math.abs(b.p-a.p))*(made.type==='long'?1:-1),
       t=tiny?toTime(L+20):b.t;
