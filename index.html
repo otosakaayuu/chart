@@ -44,11 +44,18 @@ nav{padding-top:56px}
 #exf{display:flex;flex-direction:column;gap:4px;border-right:1px solid #232b34;padding-right:6px}
 #exf button{padding:7px 8px;text-align:left}
 #list{flex:1;min-width:0}
+.star{position:absolute;right:0;top:-2px;font-size:10px;line-height:1;color:#5c6773}.star.on{color:#e0b341}
+nav button{position:relative}
+#fav{position:absolute;left:50%;top:48px;transform:translateX(-50%);z-index:5;display:flex;align-items:center;gap:2px;padding:3px;background:#151b22;border:1px solid #2b343f;border-radius:6px;touch-action:none;white-space:nowrap}
+#fav[hidden]{display:none}#fav button{width:32px;height:28px}#fav .grip{cursor:move;padding:0 5px;color:#5c6773}
+#fav button.hide{width:auto;padding:0 8px;border-color:#ef3b3b}
+#fav svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.5;vertical-align:middle}
 </style>
 </head>
 <body>
 <nav></nav>
 <div id="main">
+  <div id="fav" hidden></div>
   <div id="wrap"><div id="chart"></div></div>
   <div id="top"><button id="pair"></button><div id="tfs"></div><span id="status"></span></div>
   <a id="attr" href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts™ © TradingView, Inc.</a><div id="edit" hidden></div>
@@ -68,8 +75,14 @@ const line=c=>chart.addLineSeries({color:c,lineWidth:1,priceLineVisible:false,la
 const emas=[[20,line('#e0b341')],[50,line('#5b9bd5')]];
 
 /* ---------- data ---------- */
-const SEC={'1m':60,'5m':300,'15m':900,'1h':3600,'4h':14400,'1d':86400};
-const BY={'1m':'1','5m':'5','15m':'15','1h':'60','4h':'240','1d':'D'};
+const SEC={'1m':60,'5m':300,'15m':900,'1h':3600,'4h':14400,'1d':86400,'7D':604800,'1w':604800,'1M':2592000,'3M':7776000,'6M':15552000,'1Y':31536000};
+const TFS=['1m','5m','15m','1h','4h','1d','7D','1M','3M','6M','1Y'],MONTHS={'1M':1,'3M':3,'6M':6,'1Y':12};
+const isLong=tf=>tf==='7D'||tf in MONTHS,baseTf=(x,tf)=>!isLong(tf)?tf:x==='lighter'?'1d':tf==='7D'?'1w':'1M';
+function bucket(t,tf){if(tf==='7D'){const d=Math.floor(t/86400);return(d-(d+3)%7)*86400}const d=new Date(t*1000),n=MONTHS[tf];return Date.UTC(d.getUTCFullYear(),Math.floor(d.getUTCMonth()/n)*n,1)/1000}
+function agg(list,tf){const out=[];for(const b of list){const k=bucket(b.time,tf),l=out.at(-1);
+  if(l&&l.time===k){l.high=Math.max(l.high,b.high);l.low=Math.min(l.low,b.low);l.close=b.close;l.volume+=b.volume}else out.push({...b,time:k})}return out}
+let raw=new Map();
+const BY={'1m':'1','5m':'5','15m':'15','1h':'60','4h':'240','1d':'D','1w':'W','1M':'M'};
 const bar=(t,o,h,l,c,v)=>({time:t/1000,open:+o,high:+h,low:+l,close:+c,volume:+v});
 const lc=k=>bar(k.t,k.o||0,k.h||0,k.l||0,k.c||0,k.v||0);
 const getJSON=async(u,o)=>{const r=await fetch(u,o);if(!r.ok)throw Error('HTTP '+r.status);return r.json()};
@@ -82,7 +95,7 @@ const ADAPTERS={
   parse:m=>m.topic?m.data.map(k=>bar(k.start,k.open,k.high,k.low,k.close,k.volume)):[]},
  hl:{
   async history(s,tf){const now=Date.now();return (await getJSON('https://api.hyperliquid.xyz/info',{method:'POST',headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({type:'candleSnapshot',req:{coin:s,interval:tf,startTime:now-1000*SEC[tf]*1000,endTime:now}})})).map(k=>bar(k.t,k.o,k.h,k.l,k.c,k.v))},
+   body:JSON.stringify({type:'candleSnapshot',req:{coin:s,interval:tf,startTime:Math.max(0,now-1000*SEC[tf]*1000),endTime:now}})})).map(k=>bar(k.t,k.o,k.h,k.l,k.c,k.v))},
   url:()=>'wss://api.hyperliquid.xyz/ws',
   sub:(s,tf)=>({method:'subscribe',subscription:{type:'candle',coin:s,interval:tf}}),ping:{method:'ping'},
   parse:m=>m.channel==='candle'?[bar(m.data.t,m.data.o,m.data.h,m.data.l,m.data.c,m.data.v)]:[]},
@@ -105,7 +118,8 @@ function drawEMA(){for(const e of emas){const v=e[2]=[];bars.forEach((b,i)=>v.pu
 let pending=new Map();
 let queued=false;
 const queue=()=>{if(!queued){queued=true;requestAnimationFrame(()=>{queued=false;flush()})}};
-function flush(){for(const b of pending.values()){const last=bars.at(-1);if(!last||b.time<last.time)continue;
+function flush(){for(let b of pending.values()){
+  if(isLong(cur.tf)){raw.set(b.time,b);const k=bucket(b.time,cur.tf);b=agg([...raw.values()].filter(v=>bucket(v.time,cur.tf)===k).sort((m,n)=>m.time-n.time),cur.tf)[0]}const last=bars.at(-1);if(!last||b.time<last.time)continue;
   b.time===last.time?bars[bars.length-1]=b:bars.push(b);const i=bars.length-1;
   candles.update(b);vol.update(volBar(b));for(const[n,s,v]of emas){v[i]=emaVal(i,n,v);s.update({time:b.time,value:v[i]})}}
   pending.clear()}
@@ -155,11 +169,11 @@ async function load(){
   try{shapes=JSON.parse(localStorage.getItem(key))||[]}catch{shapes=[]}
   shapes=shapes.filter(o=>o.type==='hray'||o.type==='brush'||o.pts.some(p=>p.p!==o.pts[0].p||p.t!==o.pts[0].t));
   pending.clear();bars=[];candles.setData([]);vol.setData([]);drawEMA();$('#status').textContent='Loading…';
-  try{const h=await a.history(s,tf);if(my!==gen)return;if(!h.length)throw Error('data kosong');
-    bars=h;const p=h.at(-1).close,d=p>100?2:p>1?4:p>.01?6:8;
+  try{const btf=baseTf(x,tf);let h=await a.history(s,btf);if(my!==gen)return;if(!h.length)throw Error('data kosong');
+    raw=new Map(h.map(b=>[b.time,b]));if(isLong(tf))h=agg(h,tf);bars=h;const p=h.at(-1).close,d=p>100?2:p>1?4:p>.01?6:8;
     candles.applyOptions({priceFormat:{type:'price',precision:d,minMove:10**-d}});
     candles.setData(h);vol.setData(h.map(volBar));drawEMA();chart.priceScale('right').applyOptions({autoScale:true});chart.timeScale().scrollToRealTime();redraw();
-    connect(my,a,s,tf);
+    connect(my,a,s,btf);
   }catch(e){if(my===gen)$('#status').textContent='Error: '+e.message}
 }
 function connect(my,a,s,tf){
@@ -202,8 +216,23 @@ for(const[k,[t,d]]of Object.entries(TOOLS))add(ico(d),t,()=>pick(tool===k?'curso
 const COLOR='#e0b341';
 add(ico('M7 5L3 9l4 4M3 9h9a4 4 0 010 8H9'),'Undo',()=>{shapes.pop();sel=null;showEdit();save()});
 const clr=add(ico('M4 6h12M8 6V4h4v2M6 6l1 11h6l1-11'),'Hapus semua (klik 2x)',()=>{if(clr.classList.contains('on')){shapes=[];sel=null;showEdit();save();clr.classList.remove('on')}else{clr.classList.add('on');setTimeout(()=>clr.classList.remove('on'),2500)}});
-for(const tf in SEC){const b=document.createElement('button');b.textContent=tf;b.dataset.tf=tf;b.onclick=()=>{cur.tf=tf;load()};$('#tfs').append(b)}
-function pick(k){finish();tool=k;for(const b of nav.querySelectorAll('[data-k]'))b.classList.toggle('on',b.dataset.k===k);
+let favs=['trend','hray','fib','long','short','range','rect','path'];
+try{favs=JSON.parse(localStorage.getItem('favs'))||favs}catch{}
+const fav=$('#fav');
+function drawFav(){fav.replaceChildren();fav.hidden=!favs.length;
+  const grip=document.createElement('span');grip.className='grip';grip.textContent='⠿';fav.append(grip);
+  for(const k of favs){if(!TOOLS[k])continue;const b=document.createElement('button');b.innerHTML=ico(TOOLS[k][1]);b.title=TOOLS[k][0];b.dataset.k=k;b.classList.toggle('on',tool===k);b.onclick=()=>pick(tool===k?'cursor':k);fav.append(b)}
+  grip.onpointerdown=e=>{const r=fav.getBoundingClientRect(),m=$('#main').getBoundingClientRect(),x0=r.left-m.left,y0=r.top-m.top,sx=e.clientX,sy=e.clientY;fav.style.transform='none';fav.style.left=x0+'px';
+    const move=v=>{fav.style.left=Math.max(0,x0+v.clientX-sx)+'px';fav.style.top=Math.max(0,y0+v.clientY-sy)+'px'};
+    addEventListener('pointermove',move);addEventListener('pointerup',()=>removeEventListener('pointermove',move),{once:true})}}
+fav.oncontextmenu=e=>{e.preventDefault();if(fav.querySelector('.hide'))return;const b=document.createElement('button');b.className='hide';b.textContent='Hide';b.onclick=()=>fav.hidden=true;fav.append(b);setTimeout(()=>b.remove(),3000)};
+for(const b of nav.querySelectorAll('[data-k]')){const k=b.dataset.k;if(k==='erase')continue;
+  const st=document.createElement('span');st.className='star';const show=()=>{st.textContent=favs.includes(k)?'★':'☆';st.classList.toggle('on',favs.includes(k))};
+  st.onclick=e=>{e.stopPropagation();favs=favs.includes(k)?favs.filter(f=>f!==k):[...favs,k];try{localStorage.setItem('favs',JSON.stringify(favs))}catch{}show();drawFav()};
+  show();b.append(st)}
+drawFav();
+for(const tf of TFS){const b=document.createElement('button');b.textContent=tf;b.dataset.tf=tf;b.onclick=()=>{cur.tf=tf;load()};$('#tfs').append(b)}
+function pick(k){finish();tool=k;for(const b of document.querySelectorAll('[data-k]'))b.classList.toggle('on',b.dataset.k===k);
   const on=k==='cursor';chart.applyOptions({handleScroll:{pressedMouseMove:on,horzTouchDrag:on,vertTouchDrag:on,mouseWheel:true},handleScale:{axisPressedMouseMove:on,pinch:on,mouseWheel:true}});redraw()}
 const save=()=>{try{localStorage.setItem(key,JSON.stringify(shapes))}catch{}redraw()};
 function finish(){if(draft&&draft.type==='path'){draft.pts.pop();if(draft.pts.length>1)shapes.push(draft);save()}draft=null}
