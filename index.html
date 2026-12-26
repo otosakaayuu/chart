@@ -23,7 +23,7 @@ input[type=color]{width:30px;height:26px;padding:1px;flex:none}
 #top{position:absolute;left:8px;top:8px;z-index:5;display:flex;gap:10px;align-items:center}
 #pair{background:#151b22;border-color:#2b343f;padding:6px 10px;font-weight:600}
 #status{color:#8592a0;pointer-events:none}
-#picker{position:absolute;left:8px;top:44px;z-index:6;width:min(420px,95%);max-height:75%;display:flex;flex-direction:column;background:#10151b;border:1px solid #2b343f;border-radius:6px;padding:6px;gap:6px}
+#picker{position:absolute;left:8px;top:44px;z-index:6;width:min(640px,calc(100% - 16px));max-height:75%;display:flex;flex-direction:column;background:#10151b;border:1px solid #2b343f;border-radius:6px;padding:6px;gap:6px}
 #picker[hidden]{display:none}
 #list{overflow-y:auto;display:flex;flex-direction:column}
 #list button{display:flex;gap:8px;align-items:center;text-align:left;padding:6px}
@@ -52,6 +52,10 @@ nav button{position:relative}
 #fav svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.5;vertical-align:middle}
 #ctx{position:absolute;z-index:7;background:#10151b;border:1px solid #2b343f;border-radius:6px;padding:3px}
 #ctx[hidden]{display:none}#ctx button{padding:6px 18px;color:#ef3b3b}
+#head,#list button.row{display:grid;grid-template-columns:minmax(0,1.6fr) 1fr .8fr .8fr;gap:6px;align-items:center;text-align:right}
+#head{padding-left:104px;color:#8592a0}#head button{text-align:right;padding:2px 6px}#head button:first-child{text-align:left}
+#list button.row{flex:none}.nm{display:flex;gap:8px;align-items:center;text-align:left;min-width:0;overflow:hidden}.nm small{display:block;color:#8592a0}
+.up{color:#2fbf8f}.down{color:#ef3b3b}
 </style>
 </head>
 <body>
@@ -62,7 +66,7 @@ nav button{position:relative}
   <div id="wrap"><div id="chart"></div></div>
   <div id="top"><button id="pair"></button><div id="tfs"></div><span id="status"></span></div>
   <a id="attr" href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts™ © TradingView, Inc.</a><div id="edit" hidden></div>
-  <div id="picker" hidden><input id="q" placeholder="Cari pair, mis. BTC" autocomplete="off"><div id="body"><div id="exf"></div><div id="list"></div></div></div>
+  <div id="picker" hidden><input id="q" placeholder="Cari pair, mis. BTC" autocomplete="off"><div id="head"></div><div id="body"><div id="exf"></div><div id="list"></div></div></div>
 </div>
 <script>
 const $=s=>document.querySelector(s), wrap=$('#wrap'), nav=$('nav');
@@ -136,32 +140,46 @@ function coin(name){const c=base(name),k=c.split(':').pop().replace(/^k(?=[A-Z])
 const HL=body=>getJSON('https://api.hyperliquid.xyz/info',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
 const item=(x,cat,sym,name=sym)=>({x,cat,sym,name});
 async function bybit(cat){let out=[],c='';
+  const t=Object.fromEntries((await getJSON('https://api.bybit.com/v5/market/tickers?category='+cat)).result.list.map(k=>[k.symbol,k]));
   do{const r=(await getJSON(`https://api.bybit.com/v5/market/instruments-info?category=${cat}&limit=1000&cursor=${c}`)).result;
-    out.push(...r.list.filter(i=>i.status==='Trading'&&i.contractType.endsWith('Perpetual')).map(i=>item('bybit',cat,i.symbol)));c=encodeURIComponent(decodeURIComponent(r.nextPageCursor||''))}while(c);
+    out.push(...r.list.filter(i=>i.status==='Trading'&&i.contractType.endsWith('Perpetual')).map(i=>{const k=t[i.symbol]||{};
+      return{...item('bybit',cat,i.symbol),price:+k.lastPrice,chg:k.price24hPcnt*100,vol:+(cat==='inverse'?k.volume24h:k.turnover24h)}}));
+    c=encodeURIComponent(decodeURIComponent(r.nextPageCursor||''))}while(c);
   return out}
+async function hlPerp(dex){const[m,ctx]=await HL({type:'metaAndAssetCtxs',...(dex&&{dex})});
+  return m.universe.map((u,i)=>{const c=ctx[i]||{},p=+(c.midPx||c.markPx);
+    return{...item('hl','perp',u.name),off:u.isDelisted,price:p,chg:(p/c.prevDayPx-1)*100,vol:+c.dayNtlVlm}}).filter(v=>!v.off)}
 const SOURCES={
  'Bybit perp':()=>bybit('linear'),'Bybit inverse':()=>bybit('inverse'),
- 'Hyperliquid perp':async()=>(await HL({type:'meta'})).universe.filter(i=>!i.isDelisted).map(i=>item('hl','perp',i.name)),
- 'Hyperliquid HIP-3':async()=>{const dex=(await HL({type:'perpDexs'})).filter(Boolean);
-   const all=await Promise.all(dex.map(d=>HL({type:'meta',dex:d.name})));
-   return all.flatMap(m=>m.universe.filter(i=>!i.isDelisted).map(i=>item('hl','perp',i.name)))},
- 'Lighter':async()=>{const d=await getJSON('https://mainnet.zklighter.elliot.ai/api/v1/orderBookDetails');
-   const f=(l,c)=>(l||[]).filter(i=>i.status==='active').map(i=>item('lighter',c,i.symbol));
-   return f(d.order_book_details,'perp')}};
+ 'Hyperliquid perp':()=>hlPerp(),
+ 'Hyperliquid HIP-3':async()=>(await Promise.all((await HL({type:'perpDexs'})).filter(Boolean).map(d=>hlPerp(d.name)))).flat(),
+ 'Lighter':async()=>(await getJSON('https://mainnet.zklighter.elliot.ai/api/v1/orderBookDetails')).order_book_details.filter(i=>i.status==='active')
+   .map(i=>({...item('lighter','perp',i.symbol),price:+i.last_trade_price,chg:+i.daily_price_change,vol:+i.daily_quote_token_volume}))};
 const TOP=['BTCUSDT','BTC','ETHUSDT','ETH'],rank=p=>(TOP.indexOf(p.name)+1)||99;
 let found=[],shown=0,only='';
 for(const[x,n]of Object.entries(EX)){const b=document.createElement('button');b.textContent=n;
   b.onclick=()=>{only=only===x?'':x;for(const c of $('#exf').children)c.classList.toggle('on',c===b&&only===x);showList()};$('#exf').append(b)}
-function more(){$('#list').append(...found.slice(shown,shown+=100).map(p=>{
-  const b=document.createElement('button');b.innerHTML=coin(p.name);b.append(p.name);b.insertAdjacentHTML('beforeend',`<span class="ex">${EX[p.x]}</span>`);
-  b.onclick=()=>{Object.assign(cur,p);$('#picker').hidden=true;load()};return b}))}
-function showList(){const q=$('#q').value.trim().toUpperCase();
-  found=pairs.filter(p=>(!only||p.x===only)&&p.name.toUpperCase().includes(q)).sort((a,b)=>(q?a.name.length-b.name.length:rank(a)-rank(b))||a.name.localeCompare(b.name));
-  $('#q').placeholder='Search '+pairs.filter(p=>!only||p.x===only).length+' pairs';$('#list').replaceChildren();shown=0;$('#list').scrollTop=0;more()}
+let sortKey='vol',dir=-1;
+const num=v=>Number.isFinite(v),big=v=>!num(v)?'–':v>=1e9?(v/1e9).toFixed(2)+'B':v>=1e6?(v/1e6).toFixed(2)+'M':v>=1e3?(v/1e3).toFixed(1)+'K':v.toFixed(0);
+const px=v=>num(v)&&v?v.toLocaleString('en-US',{maximumSignificantDigits:6}):'–';
+function row(p){const b=document.createElement('button'),up=p.chg>=0;b.className='row';
+  b.innerHTML=`<span class="nm">${coin(p.name)}<span><b></b><small>${EX[p.x]}</small></span></span><span>${px(p.price)}</span><span class="${up?'up':'down'}">${num(p.chg)?(up?'+':'')+p.chg.toFixed(2)+'%':'–'}</span><span>${big(p.vol)}</span>`;
+  b.querySelector('b').textContent=p.name;b.onclick=()=>{Object.assign(cur,p);$('#picker').hidden=true;load()};return b}
+function more(){$('#list').append(...found.slice(shown,shown+=100).map(row))}
+function showList(keep){const q=$('#q').value.trim().toUpperCase(),l=$('#list'),top=l.scrollTop,n=shown;
+  const val=p=>num(p[sortKey])?p[sortKey]:-Infinity;
+  found=pairs.filter(p=>(!only||p.x===only)&&p.name.toUpperCase().includes(q)).sort((a,b)=>sortKey==='name'?dir*a.name.localeCompare(b.name):dir*(val(a)-val(b)));
+  $('#q').placeholder='Search '+pairs.filter(p=>!only||p.x===only).length+' pairs';
+  for(const h of $('#head').children)h.textContent=h.dataset.t+(h.dataset.s===sortKey?(dir<0?' ▼':' ▲'):'');
+  l.replaceChildren();shown=0;more();if(keep===true){while(shown<n&&shown<found.length)more();l.scrollTop=top}else l.scrollTop=0}
+for(const[k,t]of[['name','Name'],['price','Price'],['chg','24H %'],['vol','Volume']]){const h=document.createElement('button');h.dataset.s=k;h.dataset.t=t;
+  h.onclick=()=>{dir=sortKey===k?-dir:k==='name'?1:-1;sortKey=k;showList()};$('#head').append(h)}
 $('#list').onscroll=e=>{const l=e.target;if(l.scrollTop+l.clientHeight>l.scrollHeight-200)more()};
-for(const[n,f]of Object.entries(SOURCES))f().then(l=>{pairs.push(...l);showList()}).catch(()=>$('#status').textContent=n+' list failed');
-$('#pair').onclick=()=>{const p=$('#picker');p.hidden=!p.hidden;if(!p.hidden){$('#q').value='';showList();$('#q').focus()}};
-$('#q').oninput=showList;
+const store={};
+function refresh(){for(const[n,f]of Object.entries(SOURCES))f().then(l=>{store[n]=l;pairs=Object.values(store).flat();if(!$('#picker').hidden)showList(true)}).catch(()=>{if(!store[n])$('#status').textContent=n+' list failed'})}
+refresh();setInterval(()=>{if(!$('#picker').hidden&&!document.hidden)refresh()},20000);
+$('#pair').onclick=()=>{const p=$('#picker');p.hidden=!p.hidden;if(!p.hidden){$('#q').value='';showList();$('#q').focus();refresh()}};
+$('#q').oninput=()=>showList();
 async function load(){
   const my=++gen,{x,sym:s,tf,name}=cur,a=ADAPTERS[x];
   try{localStorage.setItem('cur',JSON.stringify(cur))}catch{}
