@@ -72,7 +72,7 @@ const ADAPTERS={
   parse:m=>m.channel==='candle'?[bar(m.data.t,m.data.o,m.data.h,m.data.l,m.data.c,m.data.v)]:[]},
  lighter:{
   async history(s,tf){const B='https://mainnet.zklighter.elliot.ai/api/v1/';
-   const d=await getJSON(B+'orderBookDetails'),m=[...d.order_book_details,...(d.spot_order_book_details||[])].find(x=>x.symbol===s);if(!m)throw Error('pair tidak ada di Lighter');
+   const m=(await getJSON(B+'orderBookDetails')).order_book_details.find(x=>x.symbol===s);if(!m)throw Error('pair tidak ada di Lighter');
    this.id=m.market_id;const now=Date.now();
    const j=await getJSON(`${B}candles?market_id=${this.id}&resolution=${tf}&start_timestamp=${now-SEC[tf]*500000}&end_timestamp=${now}&count_back=500`);
    return (j.c||[]).map(lc).sort((a,b)=>a.time-b.time)},
@@ -94,29 +94,27 @@ function flush(){for(const b of pending.values()){const last=bars.at(-1);if(!las
   candles.update(b);vol.update(volBar(b));for(const[n,s,v]of emas){v[i]=emaVal(i,n,v);s.update({time:b.time,value:v[i]})}}
   pending.clear()}
 let cur={x:'bybit',cat:'linear',sym:'BTCUSDT',name:'BTC',tf:'15m'},pairs=[];
-try{Object.assign(cur,JSON.parse(localStorage.getItem('cur')))}catch{}
+try{const c=JSON.parse(localStorage.getItem('cur'));if(c&&c.cat!=='spot')Object.assign(cur,c)}catch{}
 const TAG={bybit:'BY',hl:'HL',lighter:'LT'},badge=x=>`<span class="x ${x}">${TAG[x]}</span>`;
 const HL=body=>getJSON('https://api.hyperliquid.xyz/info',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
 const item=(x,cat,sym,name=sym)=>({x,cat,sym,name});
 async function bybit(cat){let out=[],c='';
   do{const r=(await getJSON(`https://api.bybit.com/v5/market/instruments-info?category=${cat}&limit=1000&cursor=${c}`)).result;
-    out.push(...r.list.filter(i=>i.status==='Trading').map(i=>item('bybit',cat,i.symbol)));c=encodeURIComponent(decodeURIComponent(r.nextPageCursor||''))}while(c);
+    out.push(...r.list.filter(i=>i.status==='Trading'&&i.contractType.endsWith('Perpetual')).map(i=>item('bybit',cat,i.symbol)));c=encodeURIComponent(decodeURIComponent(r.nextPageCursor||''))}while(c);
   return out}
 const SOURCES={
- 'Bybit perp':()=>bybit('linear'),'Bybit inverse':()=>bybit('inverse'),'Bybit spot':()=>bybit('spot'),
+ 'Bybit perp':()=>bybit('linear'),'Bybit inverse':()=>bybit('inverse'),
  'Hyperliquid perp':async()=>(await HL({type:'meta'})).universe.filter(i=>!i.isDelisted).map(i=>item('hl','perp',i.name)),
  'Hyperliquid HIP-3':async()=>{const dex=(await HL({type:'perpDexs'})).filter(Boolean);
    const all=await Promise.all(dex.map(d=>HL({type:'meta',dex:d.name})));
    return all.flatMap(m=>m.universe.filter(i=>!i.isDelisted).map(i=>item('hl','perp',i.name)))},
- 'Hyperliquid spot':async()=>{const m=await HL({type:'spotMeta'}),t=Object.fromEntries(m.tokens.map(k=>[k.index,k.name]));
-   return m.universe.map(u=>item('hl','spot',u.name,t[u.tokens[0]]+'/'+t[u.tokens[1]]))},
  'Lighter':async()=>{const d=await getJSON('https://mainnet.zklighter.elliot.ai/api/v1/orderBookDetails');
    const f=(l,c)=>(l||[]).filter(i=>i.status==='active').map(i=>item('lighter',c,i.symbol));
-   return [...f(d.order_book_details,'perp'),...f(d.spot_order_book_details,'spot')]}};
+   return f(d.order_book_details,'perp')}};
 const TOP=['BTCUSDT','BTC','ETHUSDT','ETH'],rank=p=>(TOP.indexOf(p.name)+1)||99;
 let found=[],shown=0;
 function more(){$('#list').append(...found.slice(shown,shown+=100).map(p=>{
-  const b=document.createElement('button');b.innerHTML=badge(p.x);b.append(p.name+' · '+p.cat);
+  const b=document.createElement('button');b.innerHTML=badge(p.x);b.append(p.name);
   b.onclick=()=>{Object.assign(cur,p);$('#picker').hidden=true;load()};return b}))}
 function showList(){const q=$('#q').value.trim().toUpperCase();
   found=pairs.filter(p=>p.name.toUpperCase().includes(q)).sort((a,b)=>(q?a.name.length-b.name.length:rank(a)-rank(b))||a.name.localeCompare(b.name));
@@ -128,10 +126,10 @@ $('#q').oninput=showList;
 async function load(){
   const my=++gen,{x,sym:s,tf,name}=cur,a=ADAPTERS[x];
   try{localStorage.setItem('cur',JSON.stringify(cur))}catch{}
-  $('#pair').innerHTML=badge(x)+' '+name+' '+cur.cat+' '+tf;lastTick=0;
+  $('#pair').innerHTML=badge(x)+' '+name+' perp '+tf;lastTick=0;
   for(const b of nav.querySelectorAll('[data-tf]'))b.classList.toggle('on',b.dataset.tf===tf);
   clearInterval(timer);if(ws){ws.onclose=null;ws.close()}
-  key='draw:'+x+':'+s+(cur.cat==='spot'&&x==='bybit'?':spot':'');draft=null;
+  key='draw:'+x+':'+s;draft=null;
   try{shapes=JSON.parse(localStorage.getItem(key))||[]}catch{shapes=[]}
   pending.clear();bars=[];candles.setData([]);vol.setData([]);drawEMA();$('#status').textContent='Memuat…';
   try{const h=await a.history(s,tf);if(my!==gen)return;if(!h.length)throw Error('data kosong');
