@@ -207,7 +207,7 @@ function pick(k){finish();tool=k;for(const b of nav.querySelectorAll('[data-k]')
   const on=k==='cursor';chart.applyOptions({handleScroll:{pressedMouseMove:on,horzTouchDrag:on,vertTouchDrag:on,mouseWheel:true},handleScale:{axisPressedMouseMove:on,pinch:on,mouseWheel:true}});redraw()}
 const save=()=>{try{localStorage.setItem(key,JSON.stringify(shapes))}catch{}redraw()};
 function finish(){if(draft&&draft.type==='path'){draft.pts.pop();if(draft.pts.length>1)shapes.push(draft);save()}draft=null}
-addEventListener('keydown',e=>{if((e.key==='Delete'||e.key==='Backspace')&&sel&&e.target.tagName!=='INPUT'){shapes=shapes.filter(x=>x!==sel);sel=null;showEdit();save()}if(e.key==='Enter'){if(draft&&draft.type==='path')finish()}if(e.key==='Escape'){draft=null;sel=null;showEdit();$('#picker').hidden=true;pick('cursor')}});
+addEventListener('keydown',e=>{if((e.key==='Delete'||e.key==='Backspace')&&sel&&e.target.tagName!=='INPUT'){shapes=shapes.filter(x=>x!==sel);sel=null;showEdit();save()}if(e.key==='Enter'){if(draft&&draft.type==='path'){finish();pick('cursor')}}if(e.key==='Escape'){draft=null;sel=null;showEdit();$('#picker').hidden=true;pick('cursor')}});
 
 function segDist(x,y,a,b){const dx=b[0]-a[0],dy=b[1]-a[1],k=Math.max(0,Math.min(1,((x-a[0])*dx+(y-a[1])*dy)/(dx*dx+dy*dy||1)));return Math.hypot(x-a[0]-k*dx,y-a[1]-k*dy)}
 function hit(s,x,y){
@@ -218,7 +218,7 @@ function hit(s,x,y){
     return x>=Math.min(...X)-6&&x<=Math.max(...X)+6&&y>=Math.min(...Y)-6&&y<=Math.max(...Y)+6}
   return P.some((p,i)=>i&&segDist(x,y,P[i-1],p)<7);
 }
-let sel=null;
+let sel=null,release=false;
 const isPos=s=>s.type==='long'||s.type==='short';
 const handles=s=>s.type==='brush'?[]:isPos(s)?[...s.pts,{t:s.pts[1].t,p:s.pts[0].p}]:s.pts;
 function showEdit(){const box=$('#edit');box.replaceChildren();
@@ -239,8 +239,8 @@ wrap.addEventListener('pointerdown',e=>{
     if(o||free){sel=o||null;showEdit();redraw();if(!o)return;
       e.preventDefault();lock();drag={s:o,i:near(o),l:toLogical(q.t),p:q.p,orig:o.pts.map(v=>({...v}))};return}
     sel=null;showEdit()}
-  if(tool==='erase'){for(let i=shapes.length-1;i>=0;i--)if(hit(shapes[i],q.x,q.y)){shapes.splice(i,1);save();break}return}
-  if(tool==='hray'){sel={type:tool,color:COLOR,pts:[pt]};shapes.push(sel);save();showEdit();return}
+  if(tool==='erase'){for(let i=shapes.length-1;i>=0;i--)if(hit(shapes[i],q.x,q.y)){shapes.splice(i,1);save();break}release=true;return}
+  if(tool==='hray'){sel={type:tool,color:COLOR,pts:[pt]};shapes.push(sel);save();showEdit();release=true;return}
   if(tool==='path'){if(!draft)draft={type:tool,color:COLOR,pts:[pt,{...pt}]};else{draft.pts[draft.pts.length-1]=pt;draft.pts.push({...pt})}
     if(e.detail>1)finish();redraw();return}
   draft={type:tool,color:COLOR,pts:[pt,{...pt}]};
@@ -257,20 +257,22 @@ addEventListener('pointermove',e=>{
   redraw();
 });
 addEventListener('pointerup',()=>{
+  if(release){release=false;pick('cursor');return}
   if(drag){drag=null;save();pick(tool);return}
   if(!draft||draft.type==='path')return;
   const[a,b]=draft.pts,made=draft;
   const[ax,ay]=xy(a),[bx,by]=xy(b),small=made.type!=='brush'&&Math.hypot(bx-ax,by-ay)<8;
   if(small){const o=[...shapes].reverse().find(o=>hit(o,ax,ay));
-    if(!isPos(made)||(o&&isPos(o))){sel=o||null;draft=null;showEdit();redraw();return}}
+    if(!isPos(made)||(o&&isPos(o))){sel=o||null;draft=null;showEdit();pick('cursor');return}}
   if(isPos(made)){
     const L=toLogical(a.t),tiny=Math.abs(xy(a)[1]-xy(b)[1])<8,d=(tiny?a.p*.01:Math.abs(b.p-a.p))*(made.type==='long'?1:-1),
       t=tiny?toTime(L+20):b.t;
     made.pts=[a,{t,p:a.p+d},{t,p:a.p-d/2}]}
   shapes.push(made);draft=null;save();
-  if(made.type!=='brush'){sel=made;showEdit();redraw()}
+  if(made.type!=='brush'){sel=made;showEdit()}
+  pick('cursor')
 });
-wrap.addEventListener('dblclick',()=>{if(draft&&draft.type==='path'){finish();redraw()}});
+wrap.addEventListener('dblclick',()=>{if(draft&&draft.type==='path'){finish();pick('cursor')}});
 
 let g;
 const stroke=P=>{g.beginPath();P.forEach((p,i)=>i?g.lineTo(...p):g.moveTo(...p));g.stroke()};
