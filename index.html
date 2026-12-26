@@ -46,16 +46,19 @@ nav{padding-top:56px}
 #list{flex:1;min-width:0}
 .star{position:absolute;right:0;top:-2px;font-size:10px;line-height:1;color:#5c6773}.star.on{color:#e0b341}
 nav button{position:relative}
-#fav{position:absolute;left:50%;top:48px;transform:translateX(-50%);z-index:5;display:flex;align-items:center;gap:2px;padding:3px;background:#151b22;border:1px solid #2b343f;border-radius:6px;touch-action:none;white-space:nowrap}
+#fav{position:absolute;left:50%;top:48px;transform:translateX(-50%);z-index:5;display:flex;align-items:center;gap:2px;padding:3px;background:#151b22;border:1px solid #2b343f;border-radius:6px;touch-action:none;white-space:nowrap;width:max-content;max-width:calc(100% - 16px);flex-wrap:wrap}
 #fav[hidden]{display:none}#fav button{width:32px;height:28px}#fav .grip{cursor:move;padding:0 5px;color:#5c6773}
 #fav button.hide{width:auto;padding:0 8px;border-color:#ef3b3b}
 #fav svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.5;vertical-align:middle}
+#ctx{position:absolute;z-index:7;background:#10151b;border:1px solid #2b343f;border-radius:6px;padding:3px}
+#ctx[hidden]{display:none}#ctx button{padding:6px 18px;color:#ef3b3b}
 </style>
 </head>
 <body>
 <nav></nav>
 <div id="main">
   <div id="fav" hidden></div>
+  <div id="ctx" hidden><button>Delete</button></div>
   <div id="wrap"><div id="chart"></div></div>
   <div id="top"><button id="pair"></button><div id="tfs"></div><span id="status"></span></div>
   <a id="attr" href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts™ © TradingView, Inc.</a><div id="edit" hidden></div>
@@ -216,8 +219,7 @@ for(const[k,[t,d]]of Object.entries(TOOLS))add(ico(d),t,()=>pick(tool===k?'curso
 const COLOR='#e0b341';
 add(ico('M7 5L3 9l4 4M3 9h9a4 4 0 010 8H9'),'Undo',()=>{shapes.pop();sel=null;showEdit();save()});
 const clr=add(ico('M4 6h12M8 6V4h4v2M6 6l1 11h6l1-11'),'Hapus semua (klik 2x)',()=>{if(clr.classList.contains('on')){shapes=[];sel=null;showEdit();save();clr.classList.remove('on')}else{clr.classList.add('on');setTimeout(()=>clr.classList.remove('on'),2500)}});
-let favs=['trend','hray','fib','long','short','range','rect','path'];
-try{favs=JSON.parse(localStorage.getItem('favs'))||favs}catch{}
+const favs=Object.keys(TOOLS);
 const fav=$('#fav');
 function drawFav(){fav.replaceChildren();fav.hidden=!favs.length;
   const grip=document.createElement('span');grip.className='grip';grip.textContent='⠿';fav.append(grip);
@@ -226,10 +228,6 @@ function drawFav(){fav.replaceChildren();fav.hidden=!favs.length;
     const move=v=>{fav.style.left=Math.max(0,x0+v.clientX-sx)+'px';fav.style.top=Math.max(0,y0+v.clientY-sy)+'px'};
     addEventListener('pointermove',move);addEventListener('pointerup',()=>removeEventListener('pointermove',move),{once:true})}}
 fav.oncontextmenu=e=>{e.preventDefault();if(fav.querySelector('.hide'))return;const b=document.createElement('button');b.className='hide';b.textContent='Hide';b.onclick=()=>fav.hidden=true;fav.append(b);setTimeout(()=>b.remove(),3000)};
-for(const b of nav.querySelectorAll('[data-k]')){const k=b.dataset.k;if(k==='erase')continue;
-  const st=document.createElement('span');st.className='star';const show=()=>{st.textContent=favs.includes(k)?'★':'☆';st.classList.toggle('on',favs.includes(k))};
-  st.onclick=e=>{e.stopPropagation();favs=favs.includes(k)?favs.filter(f=>f!==k):[...favs,k];try{localStorage.setItem('favs',JSON.stringify(favs))}catch{}show();drawFav()};
-  show();b.append(st)}
 drawFav();
 for(const tf of TFS){const b=document.createElement('button');b.textContent=tf;b.dataset.tf=tf;b.onclick=()=>{cur.tf=tf;load()};$('#tfs').append(b)}
 function pick(k){finish();tool=k;for(const b of document.querySelectorAll('[data-k]'))b.classList.toggle('on',b.dataset.k===k);
@@ -258,6 +256,7 @@ function showEdit(){const box=$('#edit');box.replaceChildren();
     inp.oninput=()=>{const v=parseFloat(inp.value);if(v>0){sel.pts[i].p=v;save()}};l.append(n,inp);box.append(l)})}
 const lock=()=>chart.applyOptions({handleScroll:{pressedMouseMove:false,horzTouchDrag:false,vertTouchDrag:false}});
 wrap.addEventListener('pointerdown',e=>{
+  if(e.button!==0)return;
   if(!bars.length)return;const q=at(e),pt={t:q.t,p:q.p};
   if(q.x>chart.timeScale().width())return;
   if(tool!=='erase'&&tool!=='brush'&&!draft){
@@ -301,6 +300,16 @@ addEventListener('pointerup',()=>{
   if(made.type!=='brush'){sel=made;showEdit()}
   pick('cursor')
 });
+const ctx=$('#ctx');
+wrap.addEventListener('contextmenu',e=>{
+  e.preventDefault();if(!bars.length)return;
+  if(draft){draft=null;drag=null;pick('cursor');return}
+  const q=at(e),o=[...shapes].reverse().find(v=>handles(v).some(h=>{const[x,y]=xy(h);return Math.hypot(q.x-x,q.y-y)<10})||hit(v,q.x,q.y));
+  ctx.hidden=!o;if(!o)return;
+  drag=null;sel=o;showEdit();pick('cursor');
+  ctx.style.left=Math.min(q.x,wrap.clientWidth-90)+'px';ctx.style.top=Math.min(q.y,wrap.clientHeight-40)+'px'});
+ctx.querySelector('button').onclick=()=>{shapes=shapes.filter(v=>v!==sel);sel=null;ctx.hidden=true;showEdit();save()};
+addEventListener('pointerdown',e=>{if(!ctx.contains(e.target))ctx.hidden=true},true);
 wrap.addEventListener('dblclick',()=>{if(draft&&draft.type==='path'){finish();pick('cursor')}});
 
 let g;
