@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chart Terminal</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
+<style>
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;background:#0c1014;color:#c5ced8;font:12px 'IBM Plex Mono',monospace;overflow:hidden}
+body{display:flex}
+nav{width:46px;display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 0;border-right:1px solid #232b34;overflow-y:auto;scrollbar-width:none}
+button{background:none;border:1px solid transparent;border-radius:4px;color:inherit;font:inherit;cursor:pointer;flex:none}
+button:hover{background:#151b22}button.on{border-color:#c5ced8;background:#1c242d}
+nav button{width:36px;min-height:28px}
+nav svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.5;vertical-align:middle}
+nav hr{width:28px;border:0;border-top:1px solid #232b34;margin:4px 0;flex:none}
+input{background:#151b22;color:inherit;border:1px solid #2b343f;border-radius:4px;padding:8px;font:inherit}
+input[type=color]{width:30px;height:26px;padding:1px;flex:none}
+#main{flex:1;position:relative;min-width:0}
+#wrap,#chart{position:absolute;inset:0;touch-action:none}
+#top{position:absolute;left:8px;top:8px;z-index:5;display:flex;gap:10px;align-items:center}
+#pair{background:#151b22;border-color:#2b343f;padding:6px 10px;font-weight:600}
+#status{color:#8592a0;pointer-events:none}
+#picker{position:absolute;left:8px;top:44px;z-index:6;width:min(320px,90%);max-height:75%;display:flex;flex-direction:column;background:#10151b;border:1px solid #2b343f;border-radius:6px;padding:6px;gap:6px}
+#picker[hidden]{display:none}
+#list{overflow-y:auto;display:flex;flex-direction:column}
+#list button{display:flex;gap:8px;align-items:center;text-align:left;padding:6px}
+.x{display:inline-block;width:24px;border-radius:3px;font-size:10px;font-weight:600;text-align:center;color:#0c1014;flex:none}
+.bybit{background:#f7a600}.hl{background:#50e3c2}.lighter{background:#c9b6ff}
+</style>
+</head>
+<body>
+<nav></nav>
+<div id="main">
+  <div id="wrap"><div id="chart"></div></div>
+  <div id="top"><button id="pair"></button><span id="status"></span></div>
+  <div id="picker" hidden><input id="q" placeholder="Cari pair, mis. BTC" autocomplete="off"><div id="list"></div></div>
+</div>
+<script>
+const $=s=>document.querySelector(s), wrap=$('#wrap'), nav=$('nav');
+if(!window.LightweightCharts) $('#status').textContent='Library chart gagal dimuat, cek internet';
+const chart=LightweightCharts.createChart($('#chart'),{autoSize:true,
+  layout:{background:{color:'#0c1014'},textColor:'#8592a0',fontFamily:'IBM Plex Mono'},
+  grid:{vertLines:{color:'#171e26'},horzLines:{color:'#171e26'}},
+  timeScale:{timeVisible:true},crosshair:{mode:0},kineticScroll:{mouse:true,touch:true}});
+const candles=chart.addCandlestickSeries({upColor:'#ffffff',downColor:'#ef3b3b',borderVisible:false,wickUpColor:'#ffffff',wickDownColor:'#ef3b3b'});
+const vol=chart.addHistogramSeries({priceScaleId:'v',priceFormat:{type:'volume'},lastValueVisible:false,priceLineVisible:false});
+chart.priceScale('v').applyOptions({scaleMargins:{top:.82,bottom:0}});
+const line=c=>chart.addLineSeries({color:c,lineWidth:1,priceLineVisible:false,lastValueVisible:false});
+const emas=[[20,line('#e0b341')],[50,line('#5b9bd5')]];
+
+/* ---------- data ---------- */
+const SEC={'1m':60,'5m':300,'15m':900,'1h':3600,'4h':14400,'1d':86400};
+const BY={'1m':'1','5m':'5','15m':'15','1h':'60','4h':'240','1d':'D'};
+const bar=(t,o,h,l,c,v)=>({time:t/1000,open:+o,high:+h,low:+l,close:+c,volume:+v});
+const lc=k=>bar(k.t,k.o||0,k.h||0,k.l||0,k.c||0,k.v||0);
+const getJSON=async(u,o)=>{const r=await fetch(u,o);if(!r.ok)throw Error('HTTP '+r.status);return r.json()};
+const ADAPTERS={
+ bybit:{
+  async history(s,tf){const j=await getJSON(`https://api.bybit.com/v5/market/kline?category=linear&symbol=${s}&interval=${BY[tf]}&limit=1000`);
+   if(j.retCode)throw Error(j.retMsg);return j.result.list.reverse().map(k=>bar(+k[0],...k.slice(1,6)))},
+  url:()=>'wss://stream.bybit.com/v5/public/linear',
+  sub:(s,tf)=>({op:'subscribe',args:[`kline.${BY[tf]}.${s}`]}),ping:{op:'ping'},
+  parse:m=>m.topic?m.data.map(k=>bar(k.start,k.open,k.high,k.low,k.close,k.volume)):[]},
+ hl:{
+  async history(s,tf){const now=Date.now();return (await getJSON('https://api.hyperliquid.xyz/info',{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({type:'candleSnapshot',req:{coin:s,interval:tf,startTime:now-1000*SEC[tf]*1000,endTime:now}})})).map(k=>bar(k.t,k.o,k.h,k.l,k.c,k.v))},
+  url:()=>'wss://api.hyperliquid.xyz/ws',
+  sub:(s,tf)=>({method:'subscribe',subscription:{type:'candle',coin:s,interval:tf}}),ping:{method:'ping'},
+  parse:m=>m.channel==='candle'?[bar(m.data.t,m.data.o,m.data.h,m.data.l,m.data.c,m.data.v)]:[]},
+ lighter:{
+  async history(s,tf){const B='https://mainnet.zklighter.elliot.ai/api/v1/';
+   const m=(await getJSON(B+'orderBookDetails')).order_book_details.find(x=>x.symbol===s);if(!m)throw Error('pair tidak ada di Lighter');
+   this.id=m.market_id;const now=Date.now();
+   const j=await getJSON(`${B}candles?market_id=${this.id}&resolution=${tf}&start_timestamp=${now-SEC[tf]*500000}&end_timestamp=${now}&count_back=500`);
+   return (j.c||[]).map(lc).sort((a,b)=>a.time-b.time)},
+  url:()=>'wss://mainnet.zklighter.elliot.ai/stream?readonly=true',
+  sub(s,tf){return{type:'subscribe',channel:`candle/${this.id}/${tf}`}},ping:{type:'pong'},
+  parse:(m,ws)=>{if(m.type==='ping')ws.send('{"type":"pong"}');return (m.candles||[]).map(lc)}}
+};
+let bars=[],ws,gen=0,timer,shapes=[],key,draft=null;
+const volBar=b=>({time:b.time,value:b.volume,color:b.close>=b.open?'#ffffff44':'#ef3b3b55'});
+const emaVal=(i,n,v)=>i?v[i-1]+(bars[i].close-v[i-1])*2/(n+1):bars[0].close;
+function drawEMA(){for(const e of emas){const v=e[2]=[];bars.forEach((b,i)=>v.push(emaVal(i,e[0],v)));e[1].setData(bars.map((b,i)=>({time:b.time,value:v[i]})))}}
+let pending=new Map();
+let queued=false;
+const queue=()=>{if(!queued){queued=true;requestAnimationFrame(()=>{queued=false;flush()})}};
+function flush(){for(const b of pending.values()){const last=bars.at(-1);if(!last||b.time<last.time)continue;
+  b.time===last.time?bars[bars.length-1]=b:bars.push(b);const i=bars.length-1;
+  candles.update(b);vol.update(volBar(b));for(const[n,s,v]of emas){v[i]=emaVal(i,n,v);s.update({time:b.time,value:v[i]})}}
+  pending.clear()}
+let cur={x:'bybit',sym:'BTCUSDT',name:'BTC',tf:'15m'},pairs=[];
+try{Object.assign(cur,JSON.parse(localStorage.getItem('cur')))}catch{}
+const TAG={bybit:'BY',hl:'HL',lighter:'LT'},badge=x=>`<span class="x ${x}">${TAG[x]}</span>`;
+const SOURCES={
+ bybit:async()=>(await getJSON('https://api.bybit.com/v5/market/instruments-info?category=linear&limit=1000')).result.list.filter(i=>i.quoteCoin==='USDT'&&i.status==='Trading').map(i=>[i.baseCoin,i.symbol]),
+ hl:async()=>(await getJSON('https://api.hyperliquid.xyz/info',{method:'POST',headers:{'Content-Type':'application/json'},body:'{"type":"meta"}'})).universe.filter(i=>!i.isDelisted).map(i=>[i.name,i.name]),
+ lighter:async()=>(await getJSON('https://mainnet.zklighter.elliot.ai/api/v1/orderBookDetails')).order_book_details.filter(i=>i.status==='active').map(i=>[i.symbol,i.symbol])};
+const TOP=['BTC','ETH','SOL','HYPE'],rank=p=>(TOP.indexOf(p.name)+1)||99;
+function showList(){const q=$('#q').value.trim().toUpperCase();
+  $('#list').replaceChildren(...pairs.filter(p=>p.name.toUpperCase().includes(q)).sort((a,b)=>(q?a.name.length-b.name.length:rank(a)-rank(b))||a.name.localeCompare(b.name)).slice(0,60).map(p=>{
+    const b=document.createElement('button');b.innerHTML=badge(p.x);b.append(p.name);
+    b.onclick=()=>{Object.assign(cur,p);$('#picker').hidden=true;load()};return b}))}
+for(const[x,f]of Object.entries(SOURCES))f().then(l=>{pairs.push(...l.map(([name,sym])=>({x,name,sym})));showList()}).catch(()=>$('#status').textContent='Daftar pair '+TAG[x]+' gagal dimuat');
+$('#pair').onclick=()=>{const p=$('#picker');p.hidden=!p.hidden;if(!p.hidden){$('#q').value='';showList();$('#q').focus()}};
+$('#q').oninput=showList;
+async function load(){
+  const my=++gen,{x,sym:s,tf,name}=cur,a=ADAPTERS[x];
+  try{localStorage.setItem('cur',JSON.stringify(cur))}catch{}
+  $('#pair').innerHTML=badge(x)+' '+name+' '+tf;
+  for(const b of nav.querySelectorAll('[data-tf]'))b.classList.toggle('on',b.dataset.tf===tf);
+  clearInterval(timer);if(ws){ws.onclose=null;ws.close()}
+  key='draw:'+x+':'+s;draft=null;
+  try{shapes=JSON.parse(localStorage.getItem(key))||[]}catch{shapes=[]}
+  pending.clear();bars=[];candles.setData([]);vol.setData([]);drawEMA();$('#status').textContent='Memuat…';
+  try{const h=await a.history(s,tf);if(my!==gen)return;if(!h.length)throw Error('data kosong');
+    bars=h;const p=h.at(-1).close,d=p>100?2:p>1?4:p>.01?6:8;
+    candles.applyOptions({priceFormat:{type:'price',precision:d,minMove:10**-d}});
+    candles.setData(h);vol.setData(h.map(volBar));drawEMA();chart.priceScale('right').applyOptions({autoScale:true});chart.timeScale().scrollToRealTime();redraw();
+    connect(my,a,s,tf);
+  }catch(e){if(my===gen)$('#status').textContent='Gagal: '+e.message}
+}
+function connect(my,a,s,tf){
+  ws=new WebSocket(a.url(s,tf));
+  ws.onopen=()=>{$('#status').textContent='● Live';if(a.sub)ws.send(JSON.stringify(a.sub(s,tf)));
+    if(a.ping)timer=setInterval(()=>ws.send(JSON.stringify(a.ping)),20000)};
+  ws.onmessage=ev=>{if(my!==gen)return;for(const b of a.parse(JSON.parse(ev.data),ws))pending.set(b.time,b);queue()};
+  ws.onclose=()=>{clearInterval(timer);if(my===gen){$('#status').textContent='Terputus, muat ulang…';setTimeout(()=>my===gen&&load(),3000)}};
+}
+
+/* ---------- koordinat: disimpan sebagai waktu + harga ---------- */
+function toLogical(t){
+  let lo=0,hi=bars.length-1,step=SEC[cur.tf];
+  if(t<=bars[0].time)return (t-bars[0].time)/step;
+  if(t>=bars[hi].time)return hi+(t-bars[hi].time)/step;
+  while(hi-lo>1){const m=(lo+hi)>>1;bars[m].time<=t?lo=m:hi=m}
+  return lo+(t-bars[lo].time)/(bars[hi].time-bars[lo].time);
+}
+function toTime(l){
+  const n=bars.length-1,step=SEC[cur.tf];
+  if(l<=0)return bars[0].time+l*step;
+  if(l>=n)return bars[n].time+(l-n)*step;
+  const i=Math.floor(l);return bars[i].time+(l-i)*(bars[i+1].time-bars[i].time);
+}
+const axis=()=>{const ts=chart.timeScale(),x0=ts.logicalToCoordinate(0);return[x0,(ts.logicalToCoordinate(100)-x0)/100]};
+const xy=q=>{const[x0,w]=axis();return[x0+toLogical(q.t)*w,candles.priceToCoordinate(q.p)]};
+const at=e=>{const r=wrap.getBoundingClientRect(),[x0,w]=axis(),y=e.clientY-r.top;
+  return{t:toTime((e.clientX-r.left-x0)/w),p:candles.coordinateToPrice(y),x:e.clientX-r.left,y}};
+
+/* ---------- gambar ---------- */
+const ico=d=>`<svg viewBox="0 0 20 20"><path d="${d}"/></svg>`;
+const TOOLS={cursor:['Geser','M5 3l10 7-5 1-2 5z'],trend:['Garis','M4 16L16 4M3 17h2M15 3h2'],hray:['Ray','M5 10h13M2 10a1.5 1.5 0 103 0a1.5 1.5 0 10-3 0'],fib:['Fib','M3 4h14M3 8h14M3 12h14M3 16h14'],
+long:['Long','M3 16h14M10 13V3M6 7l4-4 4 4'],short:['Short','M3 4h14M10 7v10M6 13l4 4 4-4'],range:['Ukur','M4 3h12M4 17h12M10 3v14M7 6l3-3 3 3M7 14l3 3 3-3'],rect:['Kotak','M3 5h14v10H3z'],
+path:['Path','M2 16l5-7 4 4 6-9M13 4h4v4'],brush:['Kuas','M3 17c4 0 2-4 5-5l8-9 2 2-9 8c-1 3-2 4-6 4'],erase:['Hapus satu','M8 16l-5-5 8-8 6 6-7 7h7']};
+let tool='cursor',drag=null,api=null;
+const redraw=()=>api&&api.requestUpdate();
+const add=(html,title,fn,data)=>{const b=document.createElement('button');b.innerHTML=html;b.title=title;b.onclick=fn;Object.assign(b.dataset,data);nav.append(b);return b};
+const sep=()=>nav.append(document.createElement('hr'));
+for(const[k,[t,d]]of Object.entries(TOOLS))add(ico(d),t,()=>pick(k),{k});
+nav.insertAdjacentHTML('beforeend','<input type="color" id="color" value="#e0b341" title="Warna">');
+add(ico('M7 5L3 9l4 4M3 9h9a4 4 0 010 8H9'),'Undo',()=>{shapes.pop();save()});
+const clr=add(ico('M4 6h12M8 6V4h4v2M6 6l1 11h6l1-11'),'Hapus semua (klik 2x)',()=>{if(clr.classList.contains('on')){shapes=[];save();clr.classList.remove('on')}else{clr.classList.add('on');setTimeout(()=>clr.classList.remove('on'),2500)}});
+sep();
+for(const tf in SEC)add(tf,'Timeframe '+tf,()=>{cur.tf=tf;load()},{tf});
+function pick(k){finish();tool=k;for(const b of nav.querySelectorAll('[data-k]'))b.classList.toggle('on',b.dataset.k===k);
+  const on=k==='cursor';chart.applyOptions({handleScroll:{pressedMouseMove:on,horzTouchDrag:on,vertTouchDrag:on,mouseWheel:true},handleScale:{axisPressedMouseMove:on,pinch:on,mouseWheel:true}});redraw()}
+const save=()=>{try{localStorage.setItem(key,JSON.stringify(shapes))}catch{}redraw()};
+function finish(){if(draft&&draft.type==='path'){draft.pts.pop();if(draft.pts.length>1)shapes.push(draft);save()}draft=null}
+addEventListener('keydown',e=>{if(e.key==='Enter'){if(draft&&draft.type==='path')finish()}if(e.key==='Escape'){draft=null;$('#picker').hidden=true;pick('cursor')}});
+
+function segDist(x,y,a,b){const dx=b[0]-a[0],dy=b[1]-a[1],k=Math.max(0,Math.min(1,((x-a[0])*dx+(y-a[1])*dy)/(dx*dx+dy*dy||1)));return Math.hypot(x-a[0]-k*dx,y-a[1]-k*dy)}
+function hit(s,x,y){
+  const P=s.pts.map(xy),a=P[0],b=P[1]||a;
+  if(s.type==='hray')return x>=a[0]-6&&Math.abs(y-a[1])<7;
+  if(['rect','range','fib','long','short'].includes(s.type)){const X=P.map(p=>p[0]),Y=P.map(p=>p[1]);
+    return x>=Math.min(...X)-6&&x<=Math.max(...X)+6&&y>=Math.min(...Y)-6&&y<=Math.max(...Y)+6}
+  return P.some((p,i)=>i&&segDist(x,y,P[i-1],p)<7);
+}
+wrap.addEventListener('pointerdown',e=>{
+  if(!bars.length)return; const q=at(e),pt={t:q.t,p:q.p};
+  if(q.x>chart.timeScale().width())return;
+  if(tool==='cursor'){ // tarik titik untuk edit
+    for(const s of shapes)if(s.type!=='brush')for(let i=0;i<s.pts.length;i++){const[x,y]=xy(s.pts[i]);
+      if(Math.hypot(q.x-x,q.y-y)<10){drag={s,i};chart.applyOptions({handleScroll:false,handleScale:false});return}}
+    return}
+  
+  if(tool==='erase'){for(let i=shapes.length-1;i>=0;i--)if(hit(shapes[i],q.x,q.y)){shapes.splice(i,1);save();break}return}
+  const color=$('#color').value;
+  if(tool==='hray'){shapes.push({type:tool,color,pts:[pt]});save();return}
+  if(tool==='path'){if(!draft)draft={type:tool,color,pts:[pt,{...pt}]};else{draft.pts[draft.pts.length-1]=pt;draft.pts.push({...pt})}
+    if(e.detail>1)finish();redraw();return}
+  draft={type:tool,color,pts:[pt,{...pt}]};
+});
+addEventListener('pointermove',e=>{
+  if(!bars.length||(!drag&&!draft))return; const q=at(e),pt={t:q.t,p:q.p};
+  if(drag){const{s,i}=drag;s.pts[i]=pt;redraw();return}
+  if(draft.type==='brush'){if(e.buttons)draft.pts.push(pt)}else draft.pts[draft.pts.length-1]=pt;
+  redraw();
+});
+addEventListener('pointerup',()=>{
+  if(drag){drag=null;save();pick('cursor');return}
+  if(!draft||draft.type==='path')return;
+  const[a,b]=draft.pts;
+  if(draft.type==='long'||draft.type==='short'){ // entry, target, stop (RR awal 1:2)
+    const d=Math.abs(b.p-a.p)*(draft.type==='long'?1:-1);
+    draft.pts=[a,{t:b.t,p:a.p+d},{t:b.t,p:a.p-d/2}]}
+  shapes.push(draft);draft=null;save();
+});
+wrap.addEventListener('dblclick',()=>finish());
+
+let g;
+const stroke=P=>{g.beginPath();P.forEach((p,i)=>i?g.lineTo(...p):g.moveTo(...p));g.stroke()};
+const box=(a,b,c)=>{g.fillStyle=c;g.fillRect(a[0],a[1],b[0]-a[0],b[1]-a[1])};
+const pct=(a,b)=>((b/a-1)*100).toFixed(2)+'%';
+const label=(t,x,y)=>{g.fillStyle='#e6edf3';g.fillText(t,x+4,y-4)};
+function paint(s,W){
+  const P=s.pts.map(xy),[a,b,c]=P,q=s.pts;g.strokeStyle=s.color;g.lineWidth=s.type==='brush'?2.5:1.5;
+  if(s.type==='hray'){stroke([a,[W,a[1]]]);label(q[0].p.toFixed(candles.options().priceFormat.precision),a[0],a[1])}
+  else if(s.type==='rect'){box(a,b,s.color+'22');g.strokeRect(a[0],a[1],b[0]-a[0],b[1]-a[1])}
+  else if(s.type==='fib'){for(const r of[0,.236,.382,.5,.618,.786,1]){const p=q[1].p+(q[0].p-q[1].p)*r,y=candles.priceToCoordinate(p);
+      stroke([[a[0],y],[b[0],y]]);label(r+'  '+p.toFixed(candles.options().priceFormat.precision),Math.min(a[0],b[0]),y)}}
+  else if(s.type==='range'){box(a,b,s.color+'22');const x=(a[0]+b[0])/2;stroke([[x,a[1]],[x,b[1]]]);
+      label(`${pct(q[0].p,q[1].p)}  ${Math.round(Math.abs(toLogical(q[1].t)-toLogical(q[0].t)))} bar`,x,Math.min(a[1],b[1]))}
+  else if((s.type==='long'||s.type==='short')&&c){
+      box(a,b,'#2fbf8f33');box(a,[b[0],c[1]],'#e5605e33');stroke([a,[b[0],a[1]]]);
+      const rr=Math.abs(q[1].p-q[0].p)/Math.abs(q[0].p-q[2].p);
+      label('Target '+pct(q[0].p,q[1].p),a[0],b[1]);label('Stop '+pct(q[0].p,q[2].p),a[0],c[1]);label('RR 1:'+rr.toFixed(2),a[0],a[1])}
+  else if(s.type==='brush'){g.lineCap=g.lineJoin='round';g.beginPath();g.moveTo(...a);for(let i=1;i<P.length-1;i++)g.quadraticCurveTo(...P[i],(P[i][0]+P[i+1][0])/2,(P[i][1]+P[i+1][1])/2);g.lineTo(...P.at(-1));g.stroke()}
+  else{stroke(P);if(s.type==='path'&&P.length>1){const e=P.at(-1),f=P.at(-2),n=Math.atan2(e[1]-f[1],e[0]-f[0]);
+      stroke([[e[0]-9*Math.cos(n-.5),e[1]-9*Math.sin(n-.5)],e,[e[0]-9*Math.cos(n+.5),e[1]-9*Math.sin(n+.5)]])}}
+}
+const view={renderer:()=>({draw:target=>target.useMediaCoordinateSpace(({context,mediaSize})=>{
+  if(!bars.length)return;g=context;g.save();g.font="11px 'IBM Plex Mono'";
+  for(const s of shapes)paint(s,mediaSize.width);if(draft)paint(draft,mediaSize.width);g.restore()})})};
+candles.attachPrimitive({attached:p=>api=p,detached:()=>api=null,paneViews:()=>[view]});
+pick('cursor');load();
+</script>
+</body>
+</html>
